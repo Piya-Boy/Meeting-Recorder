@@ -7,7 +7,7 @@ _None._
 ## Next
 
 - [ ] Task: Audio capture acceptance on a real Zoom or Teams call (open items of the audio capture work)
-  - Acceptance Criteria (not yet run, all need a real call or hardware change): in a 2-minute call with another person, their speech is in `system.wav` and the user's own in `mic.wav`; the SYS meter moves while they speak, with the call's speaker chosen under System Audio; it works with Record pressed before joining and during the call; unplugging the output device or the microphone keeps recording and the UI says so.
+  - Acceptance Criteria (not yet run, all need a real call or hardware change): in a 2-minute call with another person, their speech is in `system.wav` and the user's own in `mic.wav`; the SYS meter moves while they speak, with the call's speaker chosen under System Audio; it works with Record pressed before joining and during the call; unplugging the output device or the microphone keeps recording and the UI says so; with the output chosen by name, disconnecting it shows "Using Windows default" and keeps recording the sound, and reconnecting it shows "All system audio" again.
   - Open from the checks that did run: after a crash the WAV headers list only the audio up to the last flush (every 1 s since the preview text work, 5 s before); `recover_header` exists and is tested but nothing calls it (no start-up repair, no UI).
   - Verification: record the call, then inspect both WAVs; record the result per item here.
 - [ ] Task: Transcription acceptance items that were not run, or only partly (open items of the transcription work)
@@ -241,13 +241,23 @@ _None._
   - Verification Evidence: tests were written first and seen to fail; `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` clean; `cargo test --locked` 400 passed, 6 ignored (15 tests of the removed capture are gone, 4 are new). On this machine, through the real capture code (system source only, microphone off) while a stand-in `Zoom.exe` played a -50 dBFS tone: status `AllSystem`, `system.wav` not silent. Its peak was -6 dBFS, so other audio was playing and the run does not show the tone by itself; the recording was deleted. Real exe in English and Thai: the Recorder shows the new line under the device list, inside the card.
   - Not run: a call with another person speaking (the open task above). The cause of the silent recordings was not reproduced (`DECISIONS.md`).
 
-- [ ] Task: Thai marks are drawn on top of each other
+- [x] Task: A missing output device is stood in for by the Windows default (branch `fix/known-limits`)
+  - Built: at the start and after a loss, a chosen output device that cannot be opened is replaced by the Windows default ("Using Windows default"), and tried again every 2 s until it takes over. Also fixes a saved device that was not connected making the system source fail to start while the list showed "Windows default". The microphone is never replaced.
+  - Verification Evidence: with a fake sound card that can unplug one device, the move-and-return test and the missing-at-start test failed first, as did the badge test; `cargo test --locked` 408 passed, 6 ignored; the capture tests passed 15 runs in a row.
+  - Follow-up: moving back stops a stream that still works, and a loss report names only the source. A report from the replaced stream, failing while the new one was being opened, would have stopped the new one. A stream now says whether it is the one that failed. The test with the fake sound card failed first; `cargo test --locked` 420 passed, 6 ignored; the capture tests passed 15 runs in a row. The matching flag in the WASAPI capture thread is checked by the compiler and by reading only.
+  - Not run: real hardware (no device was disconnected, nothing was recorded). The open acceptance task above lists the check.
+
+- [x] Task: Thai marks are drawn on top of each other (branch `fix/known-limits`)
   - egui 0.31.1 does no text shaping: a tone mark above an upper vowel is drawn over it (in "ทั่วไป" the tone mark covers the vowel). Seen on the real exe in the interface; transcript text is drawn the same way. `v0.0.1` has it. `design.md` asks for tone marks to be tested.
   - Verification: stacked marks are readable in the interface and in a transcript, on screenshots of the real exe.
+  - Built: `src/thai_marks.rs` moves the drawing of such a mark up just before each frame is rendered (the text is unchanged). The first screenshots showed that a mark raised in the second line of a paragraph read as a sara u of the first line (measured: it reached 2 px into the line above at 15 pt). So later lines are only raised when they have room, and the transcript views (editor, saved transcript, live and preview lines on the Recorder) give Thai paragraphs a line height of 1.5 font sizes. A one-line input clips just above its text; there the clip follows the raised mark.
+  - Verification Evidence: tests failed first for the raised mark, the line without room, the transcript views and the clipped input; `cargo test --locked` 419 passed, 6 ignored. Real exe with preview flags and `--lang=th` (nothing recorded): before and after screenshots of Settings > General show the mai ek of "ทั่วไป" merged with the vowel before and apart from it after; the transcript editor, the Recorder preview and the delete dialog were screenshotted after the change.
+  - Left: outside the transcripts, wrapped Thai keeps the old drawing from the second line on; marks over ป, ฝ and ฟ are not moved sideways. Not screenshotted: a one-line input with typed Thai, light theme, display scaling other than 100%.
 
-- [ ] Task: Settings that are not saved
-  - These go back to their defaults at every start: the two source switches, the sample rate, "Partial transcription" and "Streaming chunk window". A microphone switched off is on again after a restart.
-  - Verification: change each, restart the real exe, and see it kept.
+- [x] Task: Settings that are not saved (branch `fix/known-limits`)
+  - Built: `settings.ini` also holds `audio.system_enabled`, `audio.mic_enabled`, `audio.sample_rate_index`, `asr.partial` and `asr.chunk_window_index`. A file without these keys, or with bad values, keeps the old defaults.
+  - Verification Evidence: two restart tests failed first (a microphone switched off came back on; the sample rate went back to 48000); `cargo test --locked` 404 passed, 6 ignored. Real exe with a temporary profile, nothing recorded: started with `audio.mic_enabled=false` in the file, the Recorder showed the microphone switched off; after its start-up update check the program rewrote the file with all five keys, the microphone still `false`.
+  - Not run on the real exe: flipping a switch with the mouse and restarting (clicks posted to the window were ignored); the tests cover that path.
 
 ## Rules
 

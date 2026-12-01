@@ -36,6 +36,9 @@ pub enum Msg {
 
 pub trait Stream: Send {
     fn stop(self: Box<Self>);
+    /// Whether this stream has sent `Msg::Lost`; true no later than the message arrives. The
+    /// message names only the source, so this tells it from one of a stream already replaced.
+    fn failed(&self) -> bool;
 }
 
 pub trait Backend: Send + Sync + 'static {
@@ -71,6 +74,12 @@ mod fake {
         opened: Vec<SourceKind>,
         fail: Vec<FailKind>,
         txs: HashMap<usize, (u64, Sender<Msg>)>,
+        /// Device IDs that cannot be opened at the moment.
+        unplugged: Vec<String>,
+        /// Generations of the streams that have reported a loss.
+        failed: Vec<u64>,
+        /// Streams that are open, by generation.
+        live: Vec<(u64, SourceKind)>,
         next_gen: u64,
         devices: (Vec<DeviceInfo>, Vec<DeviceInfo>),
     }
@@ -95,6 +104,21 @@ mod fake {
         pub(crate) fn fail_open(&self, kind: FailKind) {
             self.state.lock().unwrap().fail.push(kind);
         }
+        pub(crate) fn unplug(&self, id: &str) {
+            self.state.lock().unwrap().unplugged.push(id.to_owned());
+        }
+        pub(crate) fn plug_in(&self, id: &str) {
+            self.state.lock().unwrap().unplugged.retain(|d| d != id);
+        }
+        /// The streams of `source` that are open now (a lost stream stays until stopped).
+        pub(crate) fn live(&self, source: Source) -> Vec<SourceKind> {
+            let st = self.state.lock().unwrap();
+            st.live
+                .iter()
+                .filter(|(_, k)| k.source() == source)
+                .map(|(_, k)| k.clone())
+                .collect()
+        }
         pub(crate) fn set_devices(&self, system: Vec<DeviceInfo>, mic: Vec<DeviceInfo>) {
             self.state.lock().unwrap().devices = (system, mic);
         }
@@ -116,10 +140,22 @@ mod fake {
             }
         }
         /// Reports the stream of `source` as lost and closes it.
+        /// A loss report of a stream that is no longer the current one of `source`: it names
+        /// only the source, as every report does. The current stream stays healthy.
+        pub(crate) fn report_old_loss(&self, source: Source) -> bool {
+            let st = self.state.lock().unwrap();
+            match st.txs.get(&slot(source)) {
+                Some((_, tx)) => tx.send(Msg::Lost(source)).is_ok(),
+                None => false,
+            }
+        }
         pub(crate) fn lose(&self, source: Source) -> bool {
             let mut st = self.state.lock().unwrap();
             match st.txs.remove(&slot(source)) {
-                Some((_, tx)) => tx.send(Msg::Lost(source)).is_ok(),
+                Some((generation, tx)) => {
+                    st.failed.push(generation);
+                    tx.send(Msg::Lost(source)).is_ok()
+                }
                 None => false,
             }
         }
@@ -132,8 +168,13 @@ mod fake {
     }
 
     impl Stream for FakeStream {
+        fn failed(&self) -> bool {
+            self.state.lock().unwrap().failed.contains(&self.generation)
+        }
+
         fn stop(self: Box<Self>) {
             let mut st = self.state.lock().unwrap();
+            st.live.retain(|(g, _)| *g != self.generation);
             if st.txs.get(&self.slot).map(|(g, _)| *g) == Some(self.generation) {
                 st.txs.remove(&self.slot);
             }
@@ -156,10 +197,15 @@ mod fake {
             if st.fail.contains(&fails) {
                 return Err(format!("fake open failure: {fails:?}"));
             }
+            let (SourceKind::Mic { device } | SourceKind::WholeSystem { device }) = &kind;
+            if device.as_ref().is_some_and(|id| st.unplugged.contains(id)) {
+                return Err(format!("fake open failure: {kind:?} is unplugged"));
+            }
             let slot = slot(kind.source());
             st.next_gen += 1;
             let generation = st.next_gen;
             st.txs.insert(slot, (generation, tx));
+            st.live.push((generation, kind.clone()));
             st.opened.push(kind);
             Ok(Box::new(FakeStream {
                 state: self.state.clone(),

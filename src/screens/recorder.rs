@@ -998,6 +998,7 @@ fn source_badge(
         None => (tr("Ready"), theme.on_surface_variant),
         Some(SourceStatus::Active) => (tr("Connected"), theme.success_text),
         Some(SourceStatus::AllSystem) => (tr("All system audio"), theme.success_text),
+        Some(SourceStatus::DefaultOutput) => (tr("Using Windows default"), theme.warning_text),
         Some(SourceStatus::DeviceLost) => (tr("Device lost"), theme.error_text),
         Some(SourceStatus::Disabled) => (tr("Off"), theme.on_surface_variant),
         Some(SourceStatus::Failed(_)) => (tr("Could not start"), theme.error_text),
@@ -1534,6 +1535,9 @@ fn draw_right_panel(ui: &mut Ui, theme: &ThemeColors, screen: &mut RecorderScree
                                         egui::Label::new(
                                             RichText::new(&seg.text)
                                                 .size(15.0)
+                                                .line_height(crate::thai_marks::line_height(
+                                                    &seg.text, 15.0,
+                                                ))
                                                 .color(theme.on_surface),
                                         )
                                         .wrap(),
@@ -1574,6 +1578,9 @@ fn draw_right_panel(ui: &mut Ui, theme: &ThemeColors, screen: &mut RecorderScree
                                             egui::Label::new(
                                                 RichText::new(&p.text)
                                                     .size(15.0)
+                                                    .line_height(crate::thai_marks::line_height(
+                                                        &p.text, 15.0,
+                                                    ))
                                                     .italics()
                                                     .color(theme.on_surface_variant),
                                             )
@@ -1621,6 +1628,12 @@ fn draw_right_panel(ui: &mut Ui, theme: &ThemeColors, screen: &mut RecorderScree
                                                 egui::Label::new(
                                                     RichText::new(&screen.partial_text)
                                                         .size(15.0)
+                                                        .line_height(
+                                                            crate::thai_marks::line_height(
+                                                                &screen.partial_text,
+                                                                15.0,
+                                                            ),
+                                                        )
                                                         .italics()
                                                         .color(theme.on_surface_variant),
                                                 )
@@ -1782,6 +1795,18 @@ mod tests {
         let theme = ThemeColors::DARK;
         let (_, colour) = source_badge(&theme, true, Some(&SourceStatus::AllSystem), false);
         assert_eq!(colour, theme.success_text);
+    }
+
+    #[test]
+    fn recording_the_windows_default_in_place_of_the_chosen_output_is_a_warning() {
+        let theme = ThemeColors::DARK;
+        let (label, colour) = source_badge(&theme, true, Some(&SourceStatus::DefaultOutput), false);
+        assert_eq!(colour, theme.warning_text);
+        assert!(
+            ["Using Windows default", "ใช้ค่าเริ่มต้นของ Windows"].contains(&label),
+            "{label}"
+        );
+        assert!(crate::i18n::has_thai("Using Windows default"));
     }
 
     #[test]
